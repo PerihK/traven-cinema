@@ -18,7 +18,10 @@ const run = (args, opts = {}) =>
     input: opts.input,
   }).trim();
 
-const remoteUrl = run(['remote', 'get-url', 'origin']);
+const remoteName = process.argv[2] || 'origin';
+const remoteUrl = run(['remote', 'get-url', remoteName]);
+const repoMatch = remoteUrl.match(/github\.com[:/]([^/]+)\/([^/.]+)/i);
+const liveUrl = repoMatch ? `https://${repoMatch[1].toLowerCase()}.github.io/${repoMatch[2]}/` : '';
 const tmpIndex = path.join(os.tmpdir(), `traven-ghpages-idx-${Date.now()}`);
 
 try {
@@ -27,24 +30,24 @@ try {
   run(['add', '--all', '--force'], { env });
   const tree = run(['write-tree'], { env });
 
-  const remote = run(['ls-remote', '--heads', 'origin', 'gh-pages']).split(/\s+/)[0];
+  const remote = run(['ls-remote', '--heads', remoteName, 'gh-pages']).split(/\s+/)[0];
   let parentArgs = [];
   if (remote) {
-    run(['fetch', '--no-tags', '--depth=1', 'origin', 'refs/heads/gh-pages']);
+    run(['fetch', '--no-tags', '--depth=1', remoteName, 'refs/heads/gh-pages']);
     if (run(['rev-parse', `${remote}^{tree}`]) === tree) {
-      console.log('GitHub Pages уже актуален: https://perihk.github.io/traven-landscape/');
+      console.log('GitHub Pages уже актуален:', liveUrl);
       process.exit(0);
     }
     parentArgs = ['-p', remote];
   }
 
   const commit = run(['commit-tree', tree, ...parentArgs], {
-    input: `Deploy traven-landscape to GitHub Pages\n`,
+    input: `Deploy to GitHub Pages\n`,
   });
-  run(['push', '--no-follow-tags', 'origin', `${commit}:refs/heads/gh-pages`]);
+  run(['push', '--no-follow-tags', remoteName, `${commit}:refs/heads/gh-pages`]);
   console.log('Published to gh-pages:', commit);
   console.log('Remote:', remoteUrl);
-  console.log('URL: https://perihk.github.io/traven-landscape/');
+  if (liveUrl) console.log('URL:', liveUrl);
 } finally {
   if (fs.existsSync(tmpIndex)) fs.rmSync(tmpIndex, { force: true });
 }
