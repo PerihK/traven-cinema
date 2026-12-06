@@ -13,6 +13,8 @@ uniform sampler2D uA; uniform sampler2D uB;
 uniform vec2 uRes; uniform vec2 uImg;
 uniform float uP; uniform float uT; uniform vec2 uM; uniform float uZoom;
 uniform float uGA; uniform float uGB;
+uniform vec4 uFogA; uniform vec4 uFogB;
+uniform float uRayA; uniform float uRayB;
 
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
 float noise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
@@ -25,7 +27,7 @@ vec2 cover(vec2 uv){
   vec2 o = (1.-s)*.5;
   return uv*s + o;
 }
-vec3 spring(vec3 c){ // временный «весенний» грейд для заглушки
+vec3 spring(vec3 c){
   float l = dot(c, vec3(.299,.587,.114));
   c = mix(vec3(l), c, 1.15);
   c *= vec3(1.02, 1.08, 1.0);
@@ -36,26 +38,74 @@ void main(){
   vec2 uv = vUv; uv.y = 1.-uv.y;
   vec2 c = uv - .5;
   c /= uZoom;
-  c += uM * 0.012;
-  vec2 base = cover(c + .5);
+  vec2 base0 = cover(c + .5);
 
+  // 2.5D параллакс глубины: ближние злаки и дальний лес смещаются по-разному
+  float depth = smoothstep(0.32, 0.92, base0.y) * 1.15 - smoothstep(0.45, 0.05, base0.y) * 0.35;
+  vec2 base = cover(c + .5 + uM * (0.007 + depth * 0.009));
+
+  // Маски в координатах исходного кадра (работают и на 16:9, и на 9:16)
+  float houseX = smoothstep(0.32, 0.37, base.x) * smoothstep(0.68, 0.63, base.x);
+  float houseY = smoothstep(0.35, 0.40, base.y) * smoothstep(0.66, 0.61, base.y);
+  float houseMask = houseX * houseY;
+
+  float pathHalf = mix(0.055, 0.19, smoothstep(0.62, 1.0, base.y));
+  float pathCenter = 0.50 - 0.03 * sin((base.y - 0.62) * 4.2);
+  float pathMask = smoothstep(0.58, 0.66, base.y) * (1. - smoothstep(pathHalf - 0.04, pathHalf + 0.04, abs(base.x - pathCenter)));
+
+  // Ветер только по траве, кустам и кроне деревьев — дом и дорожка монолитны
+  float fgGrass = smoothstep(0.54, 0.72, base.y) * (1. - pathMask);
+  float canopy = smoothstep(0.56, 0.18, base.y) * (smoothstep(0.50, 0.66, base.x) + smoothstep(0.40, 0.22, base.x));
+  float windMask = clamp(fgGrass + canopy * 0.75, 0., 1.) * (1. - houseMask);
+
+  float gust = 0.55 + 0.45 * sin(uT * 0.42 + base.x * 3.2);
+  vec2 wind = vec2(
+    sin(uT * 1.15 + base.x * 9.5 + base.y * 5.0) * 0.65 + sin(uT * 2.05 + base.y * 13.0) * 0.35,
+    cos(uT * 1.35 + base.x * 7.5) * 0.35
+  ) * 0.0023 * gust * windMask;
+
+  // Органический WebGL-переход между сезонами
   float n = fbm(uv*vec2(3.2, 2.4) + vec2(uT*0.04, -uT*0.03));
   float edgeP = uP*1.4 - 0.2;
   float m = smoothstep(n-0.12, n+0.12, edgeP);
   float edge = 1. - abs(m*2.-1.);
   vec2 warp = (vec2(n, fbm(uv*4.+3.)) - .5) * .06 * edge;
 
-  vec3 a = texture2D(uA, base + warp).rgb;
-  vec3 b = texture2D(uB, base - warp).rgb;
+  vec2 uvA = clamp(base + wind + warp, 0.001, 0.999);
+  vec2 uvB = clamp(base + wind - warp, 0.001, 0.999);
+  vec3 a = texture2D(uA, uvA).rgb;
+  vec3 b = texture2D(uB, uvB).rgb;
   if(uGA > .5) a = spring(a);
   if(uGB > .5) b = spring(b);
   vec3 col = mix(a, b, m);
   col += vec3(1., .78, .45) * pow(edge, 3.) * .35;
 
-  // киношный грейд + виньетка
+  // Живой плывущий туман в глубине леса (за домом)
+  float fogBand = smoothstep(0.08, 0.34, base.y) * smoothstep(0.65, 0.36, base.y) * (1. - houseMask * 0.85);
+  float f1 = fbm(vec2(base.x * 2.5 - uT * 0.018, base.y * 4.0));
+  float f2 = fbm(vec2(base.x * 4.6 - uT * 0.032 + 3.7, base.y * 5.5 + 1.2));
+  float fogAmt = smoothstep(0.32, 0.82, f1 * 0.65 + f2 * 0.35) * fogBand;
+  vec4 fogCol = mix(uFogA, uFogB, m);
+  col = mix(col, fogCol.rgb, fogAmt * fogCol.a);
+
+  // Мягкие лучи света сквозь лиственницу (кроме зимних сумерек)
+  float rayStrength = mix(uRayA, uRayB, m);
+  if (rayStrength > 0.005) {
+    float diag = base.x * 0.85 + base.y * 0.45;
+    float ray = pow(0.5 + 0.5 * sin(diag * 19.0 - uT * 0.25 + f1 * 2.2), 3.0);
+    float rayMask = smoothstep(0.30, 0.78, base.x) * smoothstep(0.76, 0.06, base.y);
+    col += vec3(1.0, 0.88, 0.66) * ray * rayMask * rayStrength;
+  }
+
+  // Тёплое «дыхание» света в окнах дома
+  float warmPx = smoothstep(0.16, 0.46, col.r - col.b) * smoothstep(0.36, 0.72, col.r) * houseMask;
+  float flicker = 0.065 * sin(uT * 1.45) + 0.03 * sin(uT * 3.3 + 1.1);
+  col += vec3(1.0, 0.72, 0.35) * warmPx * (0.06 + flicker);
+
+  // Киношный грейд + виньетка
   float vig = smoothstep(1.15, .25, length((vUv-.5)*vec2(1.1,1.)));
-  col *= mix(.72, 1., vig);
-  col = pow(col, vec3(1.04));
+  col *= mix(.74, 1., vig);
+  col = pow(col, vec3(1.03));
   gl_FragColor = vec4(col, 1.);
 }`;
 
@@ -108,7 +158,7 @@ export function initHero({ seasons, springPlaceholder, videos = [], onSeason }) 
       const loc = gl.getAttribLocation(prog, 'p');
       gl.enableVertexAttribArray(loc);
       gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-      ['uA', 'uB', 'uRes', 'uImg', 'uP', 'uT', 'uM', 'uZoom', 'uGA', 'uGB'].forEach((n) => (U[n] = gl.getUniformLocation(prog, n)));
+      ['uA', 'uB', 'uRes', 'uImg', 'uP', 'uT', 'uM', 'uZoom', 'uGA', 'uGB', 'uFogA', 'uFogB', 'uRayA', 'uRayB'].forEach((n) => (U[n] = gl.getUniformLocation(prog, n)));
       gl.uniform1i(U.uA, 0);
       gl.uniform1i(U.uB, 1);
       texs = images.map(() => null);
@@ -218,11 +268,23 @@ export function initHero({ seasons, springPlaceholder, videos = [], onSeason }) 
   };
 
   // ---- рендер ----
+  const fogBySeason = {
+    winter: [0.68, 0.78, 0.92, 0.16],
+    spring: [0.90, 0.94, 0.92, 0.18],
+    summer: [0.98, 0.87, 0.68, 0.18],
+    autumn: [0.88, 0.83, 0.76, 0.24],
+  };
+  const rayBySeason = { winter: 0.0, spring: 0.055, summer: 0.09, autumn: 0.065 };
+  const hasPointer = matchMedia('(hover: hover)').matches;
   let raf, visible = true, t0 = performance.now();
   const render = () => {
     raf = requestAnimationFrame(render);
     if (!visible) return;
     const t = (performance.now() - t0) / 1000;
+    if (!hasPointer) {
+      state.tmx = Math.sin(t * 0.24) * 0.45;
+      state.tmy = Math.cos(t * 0.18) * 0.22;
+    }
     state.mx += (state.tmx - state.mx) * 0.05;
     state.my += (state.tmy - state.my) * 0.05;
     if (glOk) {
@@ -234,14 +296,20 @@ export function initHero({ seasons, springPlaceholder, videos = [], onSeason }) 
         gl.activeTexture(gl.TEXTURE1);
         if (!videoTex(state.to)) gl.bindTexture(gl.TEXTURE_2D, texs[state.to]);
         const im = images[state.to];
+        const fA = fogBySeason[seasons[state.from].id] || fogBySeason.winter;
+        const fB = fogBySeason[seasons[state.to].id] || fogBySeason.winter;
         gl.uniform2f(U.uRes, canvas.width, canvas.height);
         gl.uniform2f(U.uImg, im.naturalWidth, im.naturalHeight);
         gl.uniform1f(U.uP, state.p);
         gl.uniform1f(U.uT, t);
         gl.uniform2f(U.uM, state.mx, state.my);
-        gl.uniform1f(U.uZoom, state.zoom + Math.sin(t * 0.08) * 0.015);
+        gl.uniform1f(U.uZoom, state.zoom + Math.sin(t * 0.11) * 0.02);
         gl.uniform1f(U.uGA, springPlaceholder && seasons[state.from].id === 'spring' ? 1 : 0);
         gl.uniform1f(U.uGB, springPlaceholder && seasons[state.to].id === 'spring' ? 1 : 0);
+        gl.uniform4f(U.uFogA, fA[0], fA[1], fA[2], fA[3]);
+        gl.uniform4f(U.uFogB, fB[0], fB[1], fB[2], fB[3]);
+        gl.uniform1f(U.uRayA, rayBySeason[seasons[state.from].id] ?? 0);
+        gl.uniform1f(U.uRayB, rayBySeason[seasons[state.to].id] ?? 0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
     }

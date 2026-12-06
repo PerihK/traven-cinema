@@ -57,6 +57,65 @@ if (videos.includes('nursery')) {
   v.src = 'video/nursery.mp4';
   nh.insertBefore(v, nh.firstElementChild.nextSibling);
   new IntersectionObserver(([e]) => { if (e.isIntersecting) v.play().catch(() => {}); else v.pause(); }).observe(nh);
+} else if (!reduce) {
+  // Живой утренний туман и золотые лучи рассвета над питомником (без тяжёлого MP4)
+  const nh = $('.nursery__hero');
+  const c = document.createElement('canvas');
+  c.className = 'nursery__fx';
+  c.setAttribute('aria-hidden', 'true');
+  nh.insertBefore(c, nh.firstElementChild.nextSibling);
+  const ctx = c.getContext('2d');
+  let on = false, w = 0, h = 0;
+  const sz = () => { const s = Math.min(devicePixelRatio || 1, 1.25); w = c.width = Math.round(nh.clientWidth * s); h = c.height = Math.round(nh.clientHeight * s); };
+  sz(); window.addEventListener('resize', sz);
+  const clouds = Array.from({ length: 7 }, (_, i) => ({ x: (i / 7) * 1.4 - 0.2, y: 0.42 + (i % 3) * 0.14, r: 0.28 + (i % 3) * 0.1, v: 0.004 + (i % 4) * 0.0018, a: 0.09 + (i % 2) * 0.05 }));
+  const dust = Array.from({ length: 34 }, () => ({ x: Math.random(), y: Math.random(), r: 1 + Math.random() * 2.2, vx: 0.00018 + Math.random() * 0.00025, vy: -0.00012 - Math.random() * 0.0002, ph: Math.random() * 6.28 }));
+  let t0 = performance.now();
+  const loop = () => {
+    requestAnimationFrame(loop);
+    if (!on || !w) return;
+    const t = (performance.now() - t0) / 1000;
+    ctx.clearRect(0, 0, w, h);
+    // Мягкие лучи рассвета
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    for (let i = 0; i < 3; i++) {
+      const cx = w * (0.40 + i * 0.12 + Math.sin(t * 0.18 + i * 2) * 0.04);
+      ctx.save();
+      ctx.translate(cx, h * 0.34);
+      ctx.rotate(-0.34);
+      const rx = w * 0.14, ry = h * 0.58;
+      const g = ctx.createRadialGradient(0, -ry * 0.25, 0, 0, 0, ry);
+      g.addColorStop(0, 'rgba(255, 218, 148, 0.11)');
+      g.addColorStop(0.55, 'rgba(255, 200, 120, 0.04)');
+      g.addColorStop(1, 'rgba(255, 200, 120, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, 6.283); ctx.fill();
+      ctx.restore();
+    }
+    // Плывущая дымка над рядами хвойных
+    for (const cl of clouds) {
+      const x = ((cl.x + t * cl.v) % 1.6 - 0.3) * w;
+      const y = (cl.y + Math.sin(t * 0.25 + cl.x * 8) * 0.015) * h;
+      const rad = cl.r * Math.max(w, h);
+      const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+      g.addColorStop(0, `rgba(245, 224, 186, ${cl.a})`);
+      g.addColorStop(1, 'rgba(245, 224, 186, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.ellipse(x, y, rad * 1.4, rad * 0.42, 0, 0, 6.283); ctx.fill();
+    }
+    // Золотые пылинки в контровом свете
+    for (const d of dust) {
+      d.x = (d.x + d.vx) % 1;
+      d.y = (d.y + d.vy + 1) % 1;
+      const a = 0.25 + 0.45 * Math.abs(Math.sin(t * 0.9 + d.ph));
+      ctx.fillStyle = `rgba(255, 224, 160, ${a})`;
+      ctx.beginPath(); ctx.arc(d.x * w, d.y * h, d.r, 0, 6.283); ctx.fill();
+    }
+    ctx.restore();
+  };
+  loop();
+  new IntersectionObserver(([e]) => (on = e.isIntersecting)).observe(nh);
 }
 
 /* ---------------- loader ---------------- */
