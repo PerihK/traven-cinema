@@ -382,7 +382,9 @@ em { font-style: italic; font-family: var(--serif); font-weight: 300; }
 .nursery__hero { position: relative; min-height: 92svh; display: flex; align-items: flex-end; padding: 0 var(--pad) 64px; overflow: hidden; }
 .nursery__hero > img, .nursery__vid, .nursery__fx { position: absolute; inset: 0; width: 100%; height: 115%; object-fit: cover; }
 .nursery__fx { height: 100%; pointer-events: none; }
-.nursery__hero > img { animation: nurseryBreath 24s ease-in-out infinite alternate; }
+.nursery__vid { opacity: 0; transition: opacity 0.85s var(--ease); pointer-events: none; }
+.nursery__vid.is-on { opacity: 1; }
+.nursery__hero:not(.has-video) > img { animation: nurseryBreath 24s ease-in-out infinite alternate; }
 @keyframes nurseryBreath { from { scale: 1; } to { scale: 1.06; } }
 .nursery__hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, var(--ink) 4%, rgba(11, 16, 12, 0.35) 55%, rgba(11, 16, 12, 0.5)); }
 .nursery__over { position: relative; z-index: 1; max-width: 900px; }

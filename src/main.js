@@ -50,13 +50,33 @@ const springPlaceholder = placeholders.includes('seasons/spring');
 const hero = initHero({ seasons, springPlaceholder, videos });
 if (videos.includes('nursery')) {
   const nh = $('.nursery__hero');
+  nh.classList.add('has-video');
   const v = document.createElement('video');
   v.className = 'nursery__vid';
-  v.muted = true; v.loop = true; v.playsInline = true; v.preload = 'metadata';
+  v.muted = true; v.playsInline = true; v.preload = 'metadata';
   v.setAttribute('muted', ''); v.setAttribute('playsinline', '');
   v.src = 'video/nursery.mp4';
   nh.insertBefore(v, nh.firstElementChild.nextSibling);
-  new IntersectionObserver(([e]) => { if (e.isIntersecting) v.play().catch(() => {}); else v.pause(); }).observe(nh);
+  // Плавный бесшовный цикл дрона: в конце пролёта видео мягко растворяется в исходный кадр (0.0s) и стартует заново
+  let fading = false, inView = false;
+  v.addEventListener('playing', () => { if (!fading) v.classList.add('is-on'); });
+  v.addEventListener('timeupdate', () => {
+    if (!fading && v.duration && v.currentTime >= v.duration - 0.9) {
+      fading = true;
+      v.classList.remove('is-on');
+    }
+  });
+  v.addEventListener('ended', () => {
+    v.currentTime = 0;
+    fading = false;
+    if (inView) v.play().catch(() => {});
+  });
+  gsap.fromTo(v, { yPercent: -12 }, { yPercent: 0, ease: 'none', scrollTrigger: { trigger: nh, start: 'top bottom', end: 'bottom top', scrub: true } });
+  new IntersectionObserver(([e]) => {
+    inView = e.isIntersecting;
+    if (inView) { if (v.readyState < 1) v.load(); v.play().catch(() => {}); }
+    else v.pause();
+  }).observe(nh);
 } else if (!reduce) {
   // Живой утренний туман и золотые лучи рассвета над питомником (без тяжёлого MP4)
   const nh = $('.nursery__hero');

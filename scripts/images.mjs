@@ -1,6 +1,7 @@
 // Конвертирует assets-raw/** (jpg/png/webp) → public/img/** в WebP нужных ширин.
 // Если исходника нет — использует fallback, чтобы сайт собирался, пока догенерируются картинки.
 import sharp from 'sharp';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -59,12 +60,28 @@ for (const [group, name, widths, fb, kind] of jobs) {
 // OG-картинка
 const og = find('seasons', 'winter');
 if (og) await sharp(og).resize(1200, 630, { fit: 'cover' }).jpeg({ quality: 82 }).toFile(path.join(OUT, 'og.jpg'));
-// видео (если Sol их сделал): assets-raw/video/*.mp4 → public/video/
+// видео (если есть): assets-raw/video/*.mp4 → сжимаем через AVFoundation (1440×810, H.264, без звука, faststart) → public/video/
 const videos = [];
 const vdir = path.join(RAW, 'video');
+const vout = path.join(root, 'public', 'video');
+const compressor = path.join(root, 'scripts', 'compress-video.swift');
 if (fs.existsSync(vdir)) {
-  fs.mkdirSync(path.join(root, 'public', 'video'), { recursive: true });
-  for (const f of fs.readdirSync(vdir)) if (/\.mp4$/i.test(f)) { fs.copyFileSync(path.join(vdir, f), path.join(root, 'public', 'video', f.toLowerCase())); videos.push(f.toLowerCase().replace(/\.mp4$/i, '')); }
+  fs.mkdirSync(vout, { recursive: true });
+  for (const f of fs.readdirSync(vdir).sort()) {
+    if (!/\.mp4$/i.test(f)) continue;
+    const src = path.join(vdir, f);
+    const dst = path.join(vout, f.toLowerCase());
+    const needEncode = !fs.existsSync(dst) || fs.statSync(src).mtimeMs > fs.statSync(dst).mtimeMs;
+    if (needEncode) {
+      if (process.platform === 'darwin' && fs.existsSync(compressor)) {
+        execFileSync('swift', [compressor, src, dst, '1440', '810', '2800000'], { stdio: 'inherit' });
+      } else {
+        fs.copyFileSync(src, dst);
+      }
+    }
+    videos.push(f.toLowerCase().replace(/\.mp4$/i, ''));
+  }
+  for (const tmp of fs.readdirSync(vout)) if (/\.sb-/.test(tmp)) fs.rmSync(path.join(vout, tmp), { force: true });
 }
 fs.writeFileSync(path.join(OUT, 'media.json'), JSON.stringify({ placeholders, videos }, null, 2));
 const old = path.join(OUT, 'placeholders.json'); if (fs.existsSync(old)) fs.rmSync(old);

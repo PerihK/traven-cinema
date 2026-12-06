@@ -14,15 +14,20 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  const url = new URL(req.url);
+  if (req.method !== 'GET' || url.origin !== location.origin) return;
+  // Видео с Range-запросами (206) отдаём напрямую браузеру, чтобы iOS/Safari всегда стримил без сбоев
+  if (req.headers.has('range') || /\.mp4$/i.test(url.pathname)) return;
   if (req.mode === 'navigate') {
     // сеть в приоритете, кэш — если интернета нет
     e.respondWith(fetch(req).catch(async () => (await caches.match(req, { ignoreSearch: true, ignoreVary: true })) || caches.match('./', { ignoreSearch: true, ignoreVary: true })));
     return;
   }
   e.respondWith(caches.match(req, { ignoreSearch: true, ignoreVary: true }).then((hit) => hit || fetch(req).then((r) => {
-    const copy = r.clone();
-    caches.keys().then((k) => k.find((n) => n.startsWith(PREFIX))).then((n) => n && caches.open(n).then((c) => c.put(req, copy)));
+    if (r.status === 200) {
+      const copy = r.clone();
+      caches.keys().then((k) => k.find((n) => n.startsWith(PREFIX))).then((n) => n && caches.open(n).then((c) => c.put(req, copy)));
+    }
     return r;
   })));
 });
